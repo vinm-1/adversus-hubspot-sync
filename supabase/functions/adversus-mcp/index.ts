@@ -24,6 +24,55 @@ const CORS = {
   'Access-Control-Expose-Headers': 'WWW-Authenticate, Mcp-Session-Id',
 };
 
+// fetch med några omförsök vid nätverksfel, 429 och 5xx (Adversus svarar ibland inte alls).
+async function fetchRetry(url: string, opts: RequestInit, tries = 3): Promise<Response> {
+  for (let i = 0; ; i++) {
+    try {
+      const res = await fetch(url, opts);
+      if ((res.status === 429 || res.status >= 500) && i < tries - 1) throw new Error(`HTTP ${res.status}`);
+      return res;
+    } catch (err) {
+      if (i >= tries - 1) throw err;
+      await new Promise((r) => setTimeout(r, 1000 * 2 ** i));
+    }
+  }
+}
+
+// Samtal som synken loggat i HubSpot (ett per nytt samtal i Adversus). Cachas i 15 minuter.
+const HUBSPOT_TOKEN = Deno.env.get('HUBSPOT_TOKEN') ?? '';
+let callCache: { at: number; calls: { t: string; status: string }[] } | null = null;
+async function getCalls() {
+  if (!HUBSPOT_TOKEN) return null;
+  if (callCache && Date.now() - callCache.at < 15 * 60_000) return callCache.calls;
+  const calls: { t: string; status: string }[] = [];
+  let after: string | undefined;
+  for (let page = 0; page < 50; page++) {
+    const res = await fetchRetry('https://api.hubapi.com/crm/v3/objects/calls/search', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${HUBSPOT_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        filterGroups: [{ filters: [{ propertyName: 'hs_timestamp', operator: 'GTE', value: '2026-10-01T00:00:00Z' }] }],
+        properties: ['hs_timestamp', 'hs_call_title', 'hs_call_status'],
+        sorts: [{ propertyName: 'hs_timestamp', direction: 'ASCENDING' }],
+        limit: 200,
+        ...(after ? { after } : {}),
+      }),
+    });
+    if (!res.ok) throw new Error(`HubSpot svarade ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    const data = await res.json();
+    for (const c of data.results ?? []) {
+      // Bara samtal som synken skapat ("Samtal via eztablisher (Adversus): …").
+      if (/eztablisher/i.test(c.properties?.hs_call_title ?? '')) {
+        calls.push({ t: c.properties.hs_timestamp, status: c.properties.hs_call_status });
+      }
+    }
+    after = data.paging?.next?.after;
+    if (!after) break;
+  }
+  callCache = { at: Date.now(), calls };
+  return calls;
+}
+
 // Leads cachas i 15 minuter, så att Claude inte äter upp Adversus timgräns (synken behöver den också).
 let cache: { at: number; leads: unknown[] } | null = null;
 async function getLeads() {
@@ -32,7 +81,7 @@ async function getLeads() {
   const all: any[] = [];
   const seen = new Set();
   for (let page = 1; page <= 50; page++) {
-    const res = await fetch(`${ADVERSUS}/leads?page=${page}&pageSize=1000`, { headers: { Authorization: auth } });
+    const res = await fetchRetry(`${ADVERSUS}/leads?page=${page}&pageSize=1000`, { headers: { Authorization: auth } });
     if (!res.ok) {
       if (cache) return cache.leads; // hellre lite gammal data än inget svar
       throw new Error(`Adversus svarade ${res.status}: ${(await res.text()).slice(0, 200)}`);
@@ -152,7 +201,7 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => null);
     if (!body) return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Ogiltig JSON' } }, 400);
     const msgs = Array.isArray(body) ? body : [body];
-    const out = (await Promise.all(msgs.map((m) => handleRpc(m, getLeads)))).filter(Boolean);
+    const out = (await Promise.all(msgs.map((m) => handleRpc(m, getLeads, getCalls)))).filter(Boolean);
     if (!out.length) return new Response(null, { status: 202, headers: CORS });
     return json(Array.isArray(body) ? out : out[0]);
   }

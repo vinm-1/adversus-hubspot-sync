@@ -152,6 +152,10 @@ export function parseLead(lead) {
   };
 }
 
+// Ett möte räknas som bokat även när eztablisher senare ändrat status (t.ex. till återringning):
+// mötesanteckningen och mejlet till konsulten ligger kvar i Adversus.
+export const isBooked = (p) => p.status === 'success' || Boolean(p.meetingNote) || Boolean(p.consultantEmail);
+
 // Nyckel för att summera samtal per bolag: org.nr, annars namnet.
 export function companyKey(p) {
   return p.company.orgnr ?? (p.company.name ? `namn:${p.company.name.toLowerCase()}` : null);

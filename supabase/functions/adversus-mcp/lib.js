@@ -107,10 +107,28 @@ export function summarize(lead) {
   return Object.fromEntries(Object.entries(out).filter(([, v]) => v != null && v !== ''));
 }
 
+// Bokat möte: status "Bokat möte" nu, eller mötesanteckning/mejl till konsult. eztablisher ändrar ibland
+// status efter bokningen (t.ex. till återringning), men anteckningen ligger kvar.
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+export function isBookedLead(lead) {
+  const r = fields(lead.resultData);
+  const sentTo = clean(r['Email sent to consultant']);
+  return lead.status === 'success' || Boolean(clean(r['Beskrivning'])) || Boolean(sentTo && EMAIL.test(sentTo.split(',')[0].trim()));
+}
+
+// Måndagen i veckan (UTC) som nyckel, t.ex. "2026-11-23".
+export function weekKey(iso) {
+  const d = new Date(iso);
+  d.setUTCHours(0, 0, 0, 0);
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+}
+
 const norm = (s) => String(s ?? '').toLowerCase().replace(/[\s-]/g, '');
 
 function matches(lead, s, q) {
   if (q.status && lead.status !== q.status) return false;
+  if (q.bokat === true && !isBookedLead(lead)) return false;
   if (q.sedan && !(Date.parse(lead.lastModifiedTime) >= Date.parse(q.sedan))) return false;
   if (q.fritext) {
     const hay = norm([s.bolag, s.orgnr, s.kontakt, s.titel, s.email, s.kommentar, s.anledning].join(' '));
@@ -131,8 +149,9 @@ export const TOOLS = [
       type: 'object',
       properties: {
         fritext: { type: 'string', description: 'T.ex. bolagsnamn, org.nr eller personnamn' },
-        status: { type: 'string', enum: STATUS_KEYS, description: 'success = bokat möte, automaticRedial = inget svar/ring igen, privateRedial = bokad återringning' },
-        sedan: { type: 'string', description: 'ISO-datum, t.ex. 2026-10-20. Bara leads ändrade (ringda) efter detta.' },
+        status: { type: 'string', enum: STATUS_KEYS, description: 'Leadets status just nu. success = bokat möte, automaticRedial = inget svar/ring igen, privateRedial = bokad återringning. Bokade möten kan ha bytt status efteråt; använd bokat=true för att hitta alla.' },
+        bokat: { type: 'boolean', description: 'true = bara leads med bokat möte (status nu, mötesanteckning eller mejl till konsult)' },
+        sedan: { type: 'string', description: 'ISO-datum, t.ex. 2026-10-20. Bara leads som ändrats efter detta. Obs: ändrad betyder inte ringd; eztablisher flyttar ibland många leads på en gång.' },
         max: { type: 'number', description: 'Max antal träffar (standard 25, max 200)' },
       },
     },
@@ -149,16 +168,41 @@ export const TOOLS = [
     name: 'statistik',
     title: 'Statistik för prospekteringen',
     description:
-      'Sammanställning av eztablishers ringande: antal leads per status, totalt antal samtal, och alla bokade möten. Valfritt från ett datum.',
+      'Sammanställning av eztablishers ringande: samtal per vecka och i perioden (från HubSpot, där synken loggar ett samtal per nytt samtal i Adversus), leads per status, och alla bokade möten. Adversus sparar inget bokningsdatum, så mötena visar när leaden senast ändrades.',
     inputSchema: {
       type: 'object',
-      properties: { sedan: { type: 'string', description: 'ISO-datum, t.ex. 2026-10-01' } },
+      properties: {
+        sedan: { type: 'string', description: 'ISO-datum, t.ex. 2026-11-23. Samtal räknas från och med detta datum.' },
+        till: { type: 'string', description: 'ISO-datum, t.ex. 2026-11-29. Samtal räknas till och med detta datum. Utelämnat = till idag.' },
+      },
     },
     annotations: { readOnlyHint: true },
   },
 ];
 
-export function runTool(name, args = {}, leads) {
+// Samtal i perioden från HubSpot. calls = [{ t: ISO-tid, status }] eller { fel } om HubSpot inte svarar.
+function callStats(calls, args) {
+  if (!calls) return { fel: 'HubSpot är inte kopplat till Adversus-kopplingen (HUBSPOT_TOKEN saknas).' };
+  if (calls.fel) return { fel: calls.fel };
+  const from = args.sedan ? Date.parse(args.sedan) : -Infinity;
+  const to = args.till ? Date.parse(args.till) + 24 * 3600 * 1000 : Infinity;
+  const inPeriod = calls.filter((c) => Date.parse(c.t) >= from && Date.parse(c.t) < to);
+  const perWeek = {};
+  for (const c of inPeriod) {
+    const k = weekKey(c.t);
+    perWeek[k] ??= { samtal: 0, inget_svar: 0 };
+    perWeek[k].samtal++;
+    if (c.status === 'NO_ANSWER' || c.status === 'FAILED') perWeek[k].inget_svar++;
+  }
+  return {
+    i_perioden: inPeriod.length,
+    inget_svar: inPeriod.filter((c) => c.status === 'NO_ANSWER' || c.status === 'FAILED').length,
+    per_vecka: Object.fromEntries(Object.entries(perWeek).sort(([a], [b]) => a.localeCompare(b))),
+    kalla: 'HubSpot: synken loggar ett samtal per nytt samtal i Adversus (varje timme på vardagar). Samtal efter senaste synken saknas. Veckor utan samtal visas inte.',
+  };
+}
+
+export function runTool(name, args = {}, leads, calls = null) {
   const real = leads.filter(isRealLead);
   if (name === 'sok_leads') {
     const max = Math.min(Number(args.max) || 25, 200);
@@ -173,17 +217,22 @@ export function runTool(name, args = {}, leads) {
     return lead ? summarize(lead) : { fel: `Inget lead med ID ${args.lead_id}` };
   }
   if (name === 'statistik') {
-    const sel = real.filter((l) => !args.sedan || Date.parse(l.lastModifiedTime) >= Date.parse(args.sedan));
     const perStatus = {};
-    for (const l of sel) perStatus[STATUS[l.status] ?? l.status] = (perStatus[STATUS[l.status] ?? l.status] ?? 0) + 1;
-    const booked = sel.filter((l) => l.status === 'success').map(summarize)
-      .map(({ bolag, kontakt, titel, senast_andrad, mote_skickat_till }) => ({ bolag, kontakt, titel, datum: senast_andrad, skickat_till: mote_skickat_till }));
+    for (const l of real) perStatus[STATUS[l.status] ?? l.status] = (perStatus[STATUS[l.status] ?? l.status] ?? 0) + 1;
+    const booked = real.filter(isBookedLead).map(summarize)
+      .map(({ bolag, kontakt, titel, status, senast_andrad, mote_skickat_till }) => ({
+        bolag, kontakt, titel, status_nu: status, senast_andrad, skickat_till: mote_skickat_till,
+      }))
+      .sort((a, b) => Date.parse(b.senast_andrad) - Date.parse(a.senast_andrad));
     return {
-      period: args.sedan ? `från ${args.sedan}` : 'allt',
-      antal_leads: sel.length,
-      antal_samtal_totalt: sel.reduce((n, l) => n + (Number(l.contactAttempts) || 0), 0),
-      per_status: perStatus,
+      period: [args.sedan && `från ${args.sedan}`, args.till && `till ${args.till}`].filter(Boolean).join(' ') || 'allt',
+      samtal: callStats(calls, args),
+      leads_totalt: real.length,
+      samtal_sedan_start: real.reduce((n, l) => n + (Number(l.contactAttempts) || 0), 0),
+      leads_per_status_nu: perStatus,
+      antal_bokade_moten: booked.length,
       bokade_moten: booked,
+      obs: 'Adversus sparar inget bokningsdatum: senast_andrad är när leaden senast ändrades, inte när mötet bokades. Leads och bokade möten gäller hela prospekteringen, inte bara perioden.',
     };
   }
   throw new Error(`Okänt verktyg: ${name}`);
@@ -191,7 +240,7 @@ export function runTool(name, args = {}, leads) {
 
 // ---------- MCP (JSON-RPC över Streamable HTTP, utan strömning) ----------
 
-export async function handleRpc(msg, getLeads) {
+export async function handleRpc(msg, getLeads, getCalls = null) {
   const { id, method, params } = msg;
   const ok = (result) => ({ jsonrpc: '2.0', id, result });
   if (id === undefined) return null; // notifikation, t.ex. notifications/initialized
@@ -210,7 +259,11 @@ export async function handleRpc(msg, getLeads) {
       return ok({ tools: TOOLS });
     case 'tools/call': {
       try {
-        const data = runTool(params?.name, params?.arguments, await getLeads());
+        let calls = null;
+        if (params?.name === 'statistik' && getCalls) {
+          calls = await getCalls().catch((e) => ({ fel: `Kunde inte läsa samtal från HubSpot: ${e.message.slice(0, 200)}` }));
+        }
+        const data = runTool(params?.name, params?.arguments, await getLeads(), calls);
         return ok({ content: [{ type: 'text', text: JSON.stringify(data, null, 1) }], structuredContent: data });
       } catch (e) {
         return ok({ content: [{ type: 'text', text: `Fel: ${e.message}` }], isError: true });
