@@ -56,7 +56,7 @@ jobs:
           echo "Supabase-projekt: $ref"
       - name: Sätt hemligheter i Supabase
         run: |
-          supabase secrets set --project-ref "$PROJECT_REF" \
+          supabase secrets set --yes --project-ref "$PROJECT_REF" \
             "ADVERSUS_USER=$ADVERSUS_USER" \
             "ADVERSUS_PASSWORD=$ADVERSUS_PASSWORD" \
             "CONNECTOR_PASSWORD=$CONNECTOR_PASSWORD" \
@@ -64,7 +64,7 @@ jobs:
             "PUBLIC_URL=https://$PROJECT_REF.supabase.co/functions/v1/adversus-mcp"
       - name: Deploya funktionen
         # Supabase egen JWT-kontroll stängs av: funktionen har sin egen inloggning (OAuth + lösenord).
-        run: supabase functions deploy adversus-mcp --project-ref "$PROJECT_REF" --no-verify-jwt
+        run: supabase functions deploy adversus-mcp --yes --project-ref "$PROJECT_REF" --no-verify-jwt
       - name: Snabbtest
         run: |
           URL="https://$PROJECT_REF.supabase.co/functions/v1/adversus-mcp"
