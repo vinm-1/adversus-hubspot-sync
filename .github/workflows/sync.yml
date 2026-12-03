@@ -2,7 +2,9 @@ name: Adversus till HubSpot
 
 on:
   schedule:
-    - cron: '0 5-18 * * 1-5' # varje hel timme, vardagar (UTC: ca 06/07-19/20 svensk tid)
+    # Minut 17, inte hel timme: GitHub stryper och hoppar över schemalagda körningar mest vid hela timmar.
+    # Synken räknar samtal som skillnaden mot förra körningen, så en missad körning försenar bara, inget tappas.
+    - cron: '17 5-18 * * 1-5' # varje timme, vardagar (UTC: ca 06/07-19/20 svensk tid)
   workflow_dispatch:
     inputs:
       dry_run:

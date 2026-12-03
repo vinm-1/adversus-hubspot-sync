@@ -18,6 +18,8 @@ jobs:
       CONNECTOR_PASSWORD: ${{ secrets.CONNECTOR_PASSWORD }}
       ADVERSUS_USER: ${{ secrets.ADVERSUS_USER }}
       ADVERSUS_PASSWORD: ${{ secrets.ADVERSUS_PASSWORD }}
+      # Samma token som synken. Kopplingen läser samtalen som synken loggat i HubSpot (samtal per vecka).
+      HUBSPOT_TOKEN: ${{ secrets.HUBSPOT_TOKEN }}
       PROJECT_NAME: indivd-integrations
     steps:
       - uses: actions/checkout@v4
@@ -58,6 +60,7 @@ jobs:
             "ADVERSUS_USER=$ADVERSUS_USER" \
             "ADVERSUS_PASSWORD=$ADVERSUS_PASSWORD" \
             "CONNECTOR_PASSWORD=$CONNECTOR_PASSWORD" \
+            "HUBSPOT_TOKEN=$HUBSPOT_TOKEN" \
             "PUBLIC_URL=https://$PROJECT_REF.supabase.co/functions/v1/adversus-mcp"
       - name: Deploya funktionen
         # Supabase egen JWT-kontroll stängs av: funktionen har sin egen inloggning (OAuth + lösenord).

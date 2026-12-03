@@ -13,6 +13,7 @@ import {
   callStatus,
   callOutcome,
   callBody,
+  isBooked,
 } from './transform.js';
 
 const CONTACT_PROPS = [
@@ -163,9 +164,10 @@ export async function syncLead(hs, p, companyTotals, stats, companyCache) {
   }
 
   // Bokat möte blir en deal, men bara om bolaget inte redan har en deal (då är mötet redan i pipen).
+  // Bokat = status "Bokat möte" nu, eller mötesanteckning/mejl till konsult (status kan ha ändrats efteråt).
   const hasDeal = async () =>
     (await hs.findDeal(p.leadId)) || (companyId && !String(companyId).startsWith('dry-') && (await hs.companyHasDeal(companyId)));
-  if (p.status === 'success' && !(await hasDeal())) {
+  if (isBooked(p) && !(await hasDeal())) {
     const associations = [assoc(contactId, ASSOC.dealToContact)];
     if (companyId) associations.push(assoc(companyId, ASSOC.dealToCompany));
     await hs.create(

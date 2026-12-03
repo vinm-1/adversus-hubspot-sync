@@ -57,11 +57,55 @@ test('sok_leads filtrerar på fritext, status och datum och hoppar över testlea
 
 test('statistik och hamta_lead', () => {
   const s = runTool('statistik', {}, leads);
-  assert.equal(s.antal_leads, 2);
-  assert.equal(s.antal_samtal_totalt, 6);
+  assert.equal(s.leads_totalt, 2);
+  assert.equal(s.samtal_sedan_start, 6);
   assert.deepEqual(s.bokade_moten.map((m) => m.skickat_till), ['robin@indivd.com']);
+  assert.equal(s.bokade_moten[0].senast_andrad, '2026-10-20T10:00:00Z');
+  assert.match(s.samtal.fel, /HUBSPOT_TOKEN/);
   assert.equal(runTool('hamta_lead', { lead_id: 1 }, leads).moteanteckning, 'Vill se demo');
   assert.equal(summarize(leads[1]).anledning, 'Nöjd med befintlig lösning');
+});
+
+test('bokat möte räknas även när status ändrats till återringning efteråt', () => {
+  const moved = [
+    ...leads,
+    lead(4, 'privateRedial', 'Biltema', { resultData: [{ label: 'Beskrivning', value: 'Möte i maj' }] }),
+    lead(5, 'privateRedial', 'Inet', { resultData: [{ label: 'Email sent to consultant', value: 'victor@indivd.com' }] }),
+    lead(6, 'privateRedial', 'Holzweiler', { resultData: [{ label: 'Email sent to consultant', value: 'Nej' }] }),
+  ];
+  const s = runTool('statistik', {}, moved);
+  assert.deepEqual(s.bokade_moten.map((m) => m.bolag).sort(), ['Biltema', 'Inet', 'Rusta']);
+  assert.equal(s.antal_bokade_moten, 3);
+  assert.equal(s.bokade_moten.find((m) => m.bolag === 'Biltema').status_nu, 'Ring igen (bokad återringning)');
+  assert.equal(runTool('sok_leads', { bokat: true }, moved).antal_traffar, 3);
+});
+
+test('statistik: samtal per vecka och i perioden från HubSpot', () => {
+  const calls = [
+    { t: '2026-11-17T09:00:00Z', status: 'COMPLETED' }, // vecka 16 nov
+    { t: '2026-11-23T08:00:00Z', status: 'NO_ANSWER' }, // måndag vecka 23 nov
+    { t: '2026-11-29T21:00:00Z', status: 'COMPLETED' }, // söndag vecka 23 nov
+    { t: '2026-12-01T12:00:00Z', status: 'COMPLETED' }, // vecka 30 nov
+  ];
+  const all = runTool('statistik', {}, leads, calls).samtal;
+  assert.equal(all.i_perioden, 4);
+  assert.deepEqual(Object.keys(all.per_vecka), ['2026-11-16', '2026-11-23', '2026-11-30']);
+  const week = runTool('statistik', { sedan: '2026-11-23', till: '2026-11-29' }, leads, calls).samtal;
+  assert.equal(week.i_perioden, 2);
+  assert.equal(week.inget_svar, 1);
+  assert.deepEqual(week.per_vecka, { '2026-11-23': { samtal: 2, inget_svar: 1 } });
+  assert.equal(runTool('statistik', {}, leads, { fel: 'nere' }).samtal.fel, 'nere');
+});
+
+test('MCP: statistik hämtar samtal och tål att HubSpot fallerar', async () => {
+  const get = async () => leads;
+  const ok = await handleRpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'statistik', arguments: {} } },
+    get, async () => [{ t: '2026-11-24T10:00:00Z', status: 'COMPLETED' }]);
+  assert.equal(ok.result.structuredContent.samtal.i_perioden, 1);
+  const down = await handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'statistik', arguments: {} } },
+    get, async () => { throw new Error('timeout'); });
+  assert.match(down.result.structuredContent.samtal.fel, /timeout/);
+  assert.equal(down.result.structuredContent.leads_totalt, 2);
 });
 
 test('MCP: initialize, tools/list, tools/call och notifikationer', async () => {
@@ -72,7 +116,7 @@ test('MCP: initialize, tools/list, tools/call och notifikationer', async () => {
   const list = await handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, get);
   assert.deepEqual(list.result.tools.map((t) => t.name), ['sok_leads', 'hamta_lead', 'statistik']);
   const call = await handleRpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'statistik', arguments: {} } }, get);
-  assert.equal(call.result.structuredContent.antal_leads, 2);
+  assert.equal(call.result.structuredContent.leads_totalt, 2);
   const bad = await handleRpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'nope' } }, get);
   assert.ok(bad.result.isError);
 });

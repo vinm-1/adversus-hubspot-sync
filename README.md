@@ -6,7 +6,7 @@ Synkar eztablishers prospektering i Adversus till Indivds HubSpot, en gång i ti
 - **Bolag**: nya bolag märks med *Adversus: skapad av synken* (datum). Matchas på org.nr (`organization_number` eller `organisation_number`), annars skapas de. Fältet *Adversus: antal samtal (alla kontakter)* visar summan av samtal på bolaget.
 - **Kontakter**: matchas på Adversus lead-ID, e-post eller mobilnummer. Adversus fyller **bara i tomma fält**. Fälten *Adversus: …* (antal samtal, status, senaste utfall, senast ringd, nästa samtal) uppdateras alltid.
 - **Samtal**: ett HubSpot-*Call* per nytt samtal sedan förra körningen, kopplat till kontakt och bolag. Första synken loggar inga gamla samtal, eftersom Adversus inte ger datum per samtal, bara totalen.
-- **Bokade möten** (status `success`): en deal med eztablishers mötesanteckning. Skapas en gång per lead.
+- **Bokade möten** (status `success`, eller mötesanteckning/mejl till konsult om eztablisher ändrat status efteråt): en deal med eztablishers mötesanteckning. Skapas en gång per lead, och inte om bolaget redan har en deal från det senaste halvåret.
 - **Hoppas över**: testleads, inaktiva leads, leads markerade som dubblett och tomma leads.
 
 ## Installation (en gång)
@@ -31,7 +31,9 @@ DRY_RUN=true LIMIT=5 ADVERSUS_USER=… ADVERSUS_PASSWORD=… HUBSPOT_TOKEN=… n
 
 ## Adversus i Claude (custom connector)
 `supabase/functions/adversus-mcp` är en koppling (remote MCP-server) som låter Claude läsa Adversus live:
-verktygen `sok_leads`, `hamta_lead` och `statistik`. Den är skrivskyddad och cachar svaren i 15 minuter, så att
+verktygen `sok_leads`, `hamta_lead` och `statistik`. `statistik` visar samtal per vecka genom att läsa samtalen som
+synken loggat i HubSpot (kräver GitHub-secret `HUBSPOT_TOKEN`, samma som synken). Adversus sparar inget
+bokningsdatum, så bokade möten visar när leaden senast ändrades. Den är skrivskyddad och cachar svaren i 15 minuter, så att
 Adversus timgräns räcker även för synken.
 
 **Inloggning:** OAuth med PKCE. När du lägger till kopplingen i Claude frågar webbläsaren efter

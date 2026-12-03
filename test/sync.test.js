@@ -65,6 +65,22 @@ test('bokat möte blir en deal med mötesanteckningen', async () => {
   assert.equal(deal.properties.adversus_lead_id, '7');
 });
 
+test('möte med anteckning blir en deal även om status ändrats till återringning', async () => {
+  const hs = fakeHs();
+  const s = stats();
+  const p = rusta({ status: 'privateRedial', resultData: [{ label: 'Beskrivning', value: 'Möte i maj' }] });
+  await syncLead(hs, p, new Map(), s, new Map());
+  assert.equal(s.dealsCreated, 1);
+  assert.equal(hs.made.find((m) => m.object === 'deals').properties.description, 'Möte i maj');
+});
+
+test('ingen deal utan bokning, även om konsultfältet säger "Nej"', async () => {
+  const hs = fakeHs();
+  const s = stats();
+  await syncLead(hs, rusta({ status: 'privateRedial', resultData: [{ label: 'Email sent to consultant', value: 'Nej' }] }), new Map(), s, new Map());
+  assert.equal(s.dealsCreated, 0);
+});
+
 test('samtalets text saknar lead-ID och har kontaktens namn', async () => {
   const hs = fakeHs({ id: 'c1', properties: { adversus_lead_id: '7', adversus_contact_attempts: '4' } });
   await syncLead(hs, rusta(), new Map(), stats(), new Map([['556280-2115', 'co1']]));
