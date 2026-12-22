@@ -120,3 +120,11 @@ test('MCP: initialize, tools/list, tools/call och notifikationer', async () => {
   const bad = await handleRpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'nope' } }, get);
   assert.ok(bad.result.isError);
 });
+
+test('status "new": översätts och går att filtrera på', () => {
+  const nya = [...leads, lead(4, 'new', 'Clas Ohlson', { contactAttempts: 0, resultData: [] })];
+  const hits = runTool('sok_leads', { status: 'new' }, nya);
+  assert.equal(hits.antal_traffar, 1);
+  assert.equal(hits.leads[0].status, 'Ny (inte ringd än)');
+  assert.equal(runTool('statistik', {}, nya).leads_per_status_nu['Ny (inte ringd än)'], 1);
+});

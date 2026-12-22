@@ -65,6 +65,7 @@ const clean = (v) => {
 const fields = (list = []) => Object.fromEntries(list.map((f) => [f.label, f.value]));
 
 const STATUS = {
+  new: 'Ny (inte ringd än)',
   success: 'Bokat möte',
   notInterested: 'Inte intresserad',
   unqualified: 'Ej kvalificerad',
@@ -149,7 +150,7 @@ export const TOOLS = [
       type: 'object',
       properties: {
         fritext: { type: 'string', description: 'T.ex. bolagsnamn, org.nr eller personnamn' },
-        status: { type: 'string', enum: STATUS_KEYS, description: 'Leadets status just nu. success = bokat möte, automaticRedial = inget svar/ring igen, privateRedial = bokad återringning. Bokade möten kan ha bytt status efteråt; använd bokat=true för att hitta alla.' },
+        status: { type: 'string', enum: STATUS_KEYS, description: 'Leadets status just nu. new = inte ringd än, success = bokat möte, automaticRedial = inget svar/ring igen, privateRedial = bokad återringning. Bokade möten kan ha bytt status efteråt; använd bokat=true för att hitta alla.' },
         bokat: { type: 'boolean', description: 'true = bara leads med bokat möte (status nu, mötesanteckning eller mejl till konsult)' },
         sedan: { type: 'string', description: 'ISO-datum, t.ex. 2026-10-20. Bara leads som ändrats efter detta. Obs: ändrad betyder inte ringd; eztablisher flyttar ibland många leads på en gång.' },
         max: { type: 'number', description: 'Max antal träffar (standard 25, max 200)' },
